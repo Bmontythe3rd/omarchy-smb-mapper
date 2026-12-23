@@ -16,6 +16,18 @@
     "description": "Connect, disconnect, and remember SMB network shares.",
     "category": "Network",
     "defaultSection": "right",
-    "allowMultiple": false
+    "allowMultiple": false,
+    "defaults": {
+      "notifications": true
+    },
+    "schema": [
+      {
+        "key": "notifications",
+        "type": "boolean",
+        "label": "Notify when drives connect",
+        "defaultValue": true,
+        "description": "Once per session for each drive. Drives that reconnect after sleep are never announced."
+      }
+    ]
   }
 }

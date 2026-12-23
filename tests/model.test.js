@@ -57,4 +57,12 @@ assert.strictEqual(opened[5], "smb://nas/my%20media")
 assert.strictEqual(context.openCommand({ mounted: false, mountPath: "", uri: "smb://nas/media" }).length, 0)
 assert.strictEqual(context.openCommand(null).length, 0)
 
+const nas = { id: "a", label: "NAS" }
+const music = { id: "b", label: "Music" }
+assert.strictEqual(context.connectionNotice([nas], {}).title, "SMB drive connected")
+assert.strictEqual(context.connectionNotice([nas, music], {}).body, "NAS, Music are available in ~/Shares")
+assert.match(context.connectionNotice([nas, music], { a: true }).body, /^Music /)
+assert.strictEqual(context.connectionNotice([nas, music], { a: true, b: true }), null)
+assert.strictEqual(context.connectionNotice([], {}), null)
+
 console.log("model tests passed")
