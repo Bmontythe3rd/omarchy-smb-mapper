@@ -516,7 +516,10 @@ def allowed_existing_target(link: Path) -> bool:
 def point_symlink(record: dict[str, Any], target: str) -> None:
     link = share_link(record)
     if link.is_symlink():
-        if not owned_plugin_symlink(link) or not allowed_existing_target(link):
+        owned = owned_plugin_symlink(link)
+        if owned and os.readlink(link) == target:
+            return
+        if not owned or not allowed_existing_target(link):
             raise HelperError(f"{link.name} already exists in Shares and is not this plugin's shortcut")
         link.unlink()
     elif link.exists():
@@ -884,9 +887,10 @@ def cmd_open(args: list[str]) -> None:
     if test_mode():
         emit({"ok": True, "path": path, "uri": uri})
         return
-    target = uri or path
+    # Folio takes a folder but not an smb:// URI; Nautilus is happier with the URI.
+    files = ["folio", path] if command_which("folio") else ["nautilus", "--new-window", uri or path]
     subprocess.Popen(
-        ["uwsm-app", "--", "nautilus", "--new-window", target],
+        ["uwsm-app", "--", *files],
         start_new_session=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

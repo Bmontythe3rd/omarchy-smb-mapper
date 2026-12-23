@@ -8,6 +8,9 @@ Item {
   property string moduleName: "io.github.bmontythe3rd.smb-mapper"
   property string helperPath: Model.helperPathFromUrl(Qt.resolvedUrl("bin/smb-mapper"))
   property bool started: false
+  // Set by the bar widget, which holds the plugin's settings.
+  property bool notifications: true
+  property var announced: ({})
 
   function automount() {
     if (mountProc.running)
@@ -42,16 +45,12 @@ Item {
           return
         root.started = true
         var mounted = parsed.mounted || []
-        for (var i = 0; i < mounted.length; i++) {
-          var share = mounted[i]
-          Quickshell.execDetached([
-            "omarchy-notification-send",
-            "-g",
-            "󰉌",
-            "SMB drive connected",
-            share.label + " is available in ~/Shares/" + share.label
-          ])
-        }
+        var notice = Model.connectionNotice(mounted, root.announced)
+        var connected = mounted.concat(parsed.skipped || [])
+        for (var i = 0; i < connected.length; i++)
+          root.announced[connected[i].id] = true
+        if (notice && root.notifications)
+          Quickshell.execDetached(["omarchy-notification-send", "-g", "󰉌", notice.title, notice.body])
       }
     }
     stderr: StdioCollector { id: mountError; waitForEnd: true }

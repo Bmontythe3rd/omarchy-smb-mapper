@@ -200,3 +200,30 @@ function doctorHint(doctor) {
     return doctor.keyring ? "" : "Unlock your system keyring to save passwords."
   return "Install " + missing.join(", ") + " to map SMB drives."
 }
+
+// Folio, Omarchy's file manager, takes a folder but not an smb:// URI. Nautilus
+// is the fallback, on the URI because it does not always open GVFS fuse paths.
+function openCommand(share) {
+  if (!share)
+    return []
+  var path = String(share.mountPath || "")
+  var uri = String(share.uri || path)
+  if (!path)
+    return []
+  return ["sh", "-c", "command -v folio >/dev/null && exec uwsm-app -- folio \"$1\"; exec uwsm-app -- nautilus --new-window \"$2\"", "sh", path, uri]
+}
+
+// The message for drives that connected, or null when all of them have been
+// announced before. Omarchy restarts GVFS after every sleep, so the same drives
+// connect again on each wake.
+function connectionNotice(mounted, announced) {
+  var fresh = (mounted || []).filter(function(share) { return !announced[share.id] })
+  if (fresh.length === 0)
+    return null
+  if (fresh.length === 1)
+    return { title: "SMB drive connected", body: fresh[0].label + " is available in ~/Shares/" + fresh[0].label }
+  return {
+    title: fresh.length + " SMB drives connected",
+    body: fresh.map(function(share) { return share.label }).join(", ") + " are available in ~/Shares"
+  }
+}

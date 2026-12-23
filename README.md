@@ -54,9 +54,12 @@ omarchy restart shell
 5. Click a saved share to connect or disconnect it.
 6. Enable **Connect automatically** if it should mount after login.
 
-The open-folder action launches Files (Nautilus) on the `smb://` URI. Mounted
+The open-folder action launches Files (Folio, or Nautilus without it). Mounted
 shares are also linked from `~/Shares/<label>`. Press `n` to add a share, `o`
 to open the selected folder, `r` to refresh, and Escape to close the panel.
+
+A notification says when drives connect, once per session for each drive. Turn
+it off with **Notify when drives connect** in the widget's settings.
 
 ## Update
 
