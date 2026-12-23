@@ -200,3 +200,15 @@ function doctorHint(doctor) {
     return doctor.keyring ? "" : "Unlock your system keyring to save passwords."
   return "Install " + missing.join(", ") + " to map SMB drives."
 }
+
+// Folio, Omarchy's file manager, takes a folder but not an smb:// URI. Nautilus
+// is the fallback, on the URI because it does not always open GVFS fuse paths.
+function openCommand(share) {
+  if (!share)
+    return []
+  var path = String(share.mountPath || "")
+  var uri = String(share.uri || path)
+  if (!path)
+    return []
+  return ["sh", "-c", "command -v folio >/dev/null && exec uwsm-app -- folio \"$1\"; exec uwsm-app -- nautilus --new-window \"$2\"", "sh", path, uri]
+}

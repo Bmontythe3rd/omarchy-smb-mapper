@@ -50,4 +50,11 @@ assert.strictEqual(context.emptyForm().host, "")
 assert.match(context.doctorHint({ gio: false, gvfsSmb: true, secretTool: true, pythonGobject: true, keyring: true }), /gio/)
 assert.strictEqual(context.doctorHint({ gio: true, gvfsSmb: true, secretTool: true, pythonGobject: true, keyring: true }), "")
 
+const opened = context.openCommand({ mounted: true, mountPath: "/run/user/1000/gvfs/smb-share:server=nas,share=my media", uri: "smb://nas/my%20media" })
+assert.strictEqual(opened[0], "sh")
+assert.strictEqual(opened[4], "/run/user/1000/gvfs/smb-share:server=nas,share=my media")
+assert.strictEqual(opened[5], "smb://nas/my%20media")
+assert.strictEqual(context.openCommand({ mounted: false, mountPath: "", uri: "smb://nas/media" }).length, 0)
+assert.strictEqual(context.openCommand(null).length, 0)
+
 console.log("model tests passed")

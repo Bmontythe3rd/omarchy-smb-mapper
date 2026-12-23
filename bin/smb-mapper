@@ -887,9 +887,10 @@ def cmd_open(args: list[str]) -> None:
     if test_mode():
         emit({"ok": True, "path": path, "uri": uri})
         return
-    target = uri or path
+    # Folio takes a folder but not an smb:// URI; Nautilus is happier with the URI.
+    files = ["folio", path] if command_which("folio") else ["nautilus", "--new-window", uri or path]
     subprocess.Popen(
-        ["uwsm-app", "--", "nautilus", "--new-window", target],
+        ["uwsm-app", "--", *files],
         start_new_session=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

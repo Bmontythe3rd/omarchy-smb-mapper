@@ -111,16 +111,10 @@ Panel {
   }
 
   function openShare(share) {
-    if (!share)
-      return
-    var target = share.uri || share.mountPath || share.path
-    if (!target)
-      return
-    if (!share.mounted && !share.mountPath)
-      return
-    // Detach through uwsm so Files outlives the panel process, and prefer the
-    // smb:// URI because GVFS fuse paths often fail Path.exists() / xdg-open.
-    Quickshell.execDetached(["uwsm-app", "--", "nautilus", "--new-window", target])
+    // Detached through uwsm so Files outlives the panel process.
+    var command = Model.openCommand(share)
+    if (command.length > 0)
+      Quickshell.execDetached(command)
   }
 
   function browseShares() {
