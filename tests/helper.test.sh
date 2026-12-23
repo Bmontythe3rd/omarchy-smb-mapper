@@ -82,6 +82,23 @@ python3 -c 'import json,sys; data=json.loads(sys.argv[1]); assert data["ok"] is 
 link=$OMARCHY_SMB_SHARES_DIR/NAS
 [[ -L $link ]] || fail "expected convenience symlink in Shares"
 
+python3 - "$helper" "$link" <<'PY' || fail "a correct shortcut was replaced or followed"
+import importlib.machinery, importlib.util, os, pathlib, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("smb_mapper", sys.argv[1])
+helper = importlib.util.module_from_spec(importlib.util.spec_from_loader("smb_mapper", loader))
+loader.exec_module(helper)
+link = pathlib.Path(sys.argv[2])
+target = os.readlink(link)
+def followed(_link):
+    raise AssertionError("followed the shortcut into the share")
+helper.allowed_existing_target = followed
+before = link.lstat()
+helper.point_symlink({"label": link.name}, target)
+after = link.lstat()
+assert (before.st_ino, before.st_ctime_ns) == (after.st_ino, after.st_ctime_ns)
+PY
+
 unmounted=$(run '' unmount "$share_id" | json_ok)
 python3 -c 'import json,sys; data=json.loads(sys.argv[1]); assert data["share"]["mounted"] is False' "$unmounted" || fail "unmount failed"
 
