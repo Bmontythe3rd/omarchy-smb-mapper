@@ -18,7 +18,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 APP_ID = "omarchy-smb-mapper"
 SCHEMA = "org.omarchy.smb-mapper"
@@ -36,12 +36,17 @@ SMBCLIENT_TIMEOUT_SEC = 8
 SMBCLIENT_OUTPUT_LIMIT = 65536
 SMBCLIENT_MAX_SHARES = 32
 ERROR_LIMIT = 160
+MOUNT_TIMEOUT_SEC = 30
 
 
 class HelperError(Exception):
     def __init__(self, message: str, code: int = 1) -> None:
         super().__init__(message)
         self.code = code
+
+
+class CredentialsRejected(HelperError):
+    """The mount failed after the server was given a login."""
 
 
 def public_error(message: str) -> str:
@@ -108,6 +113,31 @@ def secret_map_file() -> Path:
 
 def test_mounts_file() -> Path:
     return runtime_dir() / "test-mounts.json"
+
+
+def pause_file(share_id: str) -> Path:
+    base = runtime_dir() / "paused"
+    base.mkdir(mode=0o700, exist_ok=True)
+    return base / share_id
+
+
+def pause_reason(share_id: str) -> str:
+    try:
+        return pause_file(share_id).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def pause_automount(share_id: str, reason: str) -> None:
+    """Keep automount away from a share until it is connected by hand.
+
+    The marker lives in the runtime directory, so it is gone after logout.
+    """
+    pause_file(share_id).write_text(reason + "\n", encoding="utf-8")
+
+
+def resume_automount(share_id: str) -> None:
+    pause_file(share_id).unlink(missing_ok=True)
 
 
 def read_json_file(path: Path, default: Any) -> Any:
@@ -378,26 +408,44 @@ def gvfs_root() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "gvfs"
 
 
+def gvfs_mount_fields(name: str) -> dict[str, str]:
+    prefix = "smb-share:"
+    if not name.startswith(prefix):
+        return {}
+    fields: dict[str, str] = {}
+    for part in name[len(prefix) :].split(","):
+        key, separator, value = part.partition("=")
+        if separator:
+            fields[key] = unquote(value).lower()
+    return fields
+
+
 def gvfs_path_for(record: dict[str, Any]) -> str:
-    root = gvfs_root()
-    if not root.exists():
+    """Find this share's GVFS folder. Every field must match exactly."""
+    wanted = {
+        "server": record["host"].lower().strip("[]"),
+        "share": record["share"].lower(),
+        "user": (record.get("username") or "").lower(),
+        "domain": (record.get("domain") or "").lower(),
+        "port": str(record.get("port") or 445),
+    }
+    try:
+        entries = list(gvfs_root().iterdir())
+    except OSError:
         return ""
-    host = record["host"].lower()
-    share = record["share"].lower()
-    user = (record.get("username") or "").lower()
-    for entry in root.iterdir():
-        name = entry.name.lower()
-        if "smb-share:" not in name:
+    for entry in entries:
+        fields = gvfs_mount_fields(entry.name)
+        if not fields:
             continue
-        if f"server={host}" not in name:
-            continue
-        if f"share={share}" not in name:
-            continue
-        if user and f"user={user}" in name.replace(",", ","):
+        found = {
+            "server": fields.get("server", "").strip("[]"),
+            "share": fields.get("share", ""),
+            "user": fields.get("user", ""),
+            "domain": fields.get("domain", ""),
+            "port": fields.get("port", "445"),
+        }
+        if found == wanted:
             return str(entry)
-        if not user:
-            return str(entry)
-        return str(entry)
     return ""
 
 
@@ -460,14 +508,6 @@ def mounted_path(record: dict[str, Any]) -> str:
         except HelperError:
             pass
         return path
-    link = share_link(record)
-    if link.is_symlink():
-        try:
-            resolved = link.resolve()
-            if resolved.exists():
-                return str(resolved)
-        except OSError:
-            pass
     return ""
 
 
@@ -559,8 +599,16 @@ def gio_mount(record: dict[str, Any], password: str) -> str:
     operation = Gio.MountOperation()
     loop = GLib.MainLoop()
     error: dict[str, str] = {}
+    cancellable = Gio.Cancellable()
+    state = {"answered": False, "timed_out": False}
 
     def on_ask_password(_op, _message, _default_user, _default_domain, _flags) -> None:
+        # Being asked again means the login was refused. Repeating it could
+        # lock the account.
+        if state["answered"]:
+            operation.reply(Gio.MountOperationResult.ABORTED)
+            return
+        state["answered"] = True
         if record.get("guest"):
             operation.set_anonymous(True)
         else:
@@ -581,6 +629,13 @@ def gio_mount(record: dict[str, Any], password: str) -> str:
                 error["message"] = message
         loop.quit()
 
+    def on_timeout() -> bool:
+        state["timed_out"] = True
+        error["message"] = "Timed out"
+        cancellable.cancel()
+        loop.quit()
+        return False
+
     operation.connect("ask-password", on_ask_password)
     try:
         mount = folder.find_enclosing_mount(None)
@@ -593,9 +648,16 @@ def gio_mount(record: dict[str, Any], password: str) -> str:
     except GLib.Error:
         pass
 
-    folder.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation, None, on_done)
+    folder.mount_enclosing_volume(Gio.MountMountFlags.NONE, operation, cancellable, on_done)
+    timer = GLib.timeout_add_seconds(MOUNT_TIMEOUT_SEC, on_timeout)
     loop.run()
+    if not state["timed_out"]:
+        GLib.source_remove(timer)
     if error:
+        if state["answered"]:
+            raise CredentialsRejected("Could not connect. Check the username, password and share name")
+        if state["timed_out"]:
+            raise HelperError("Timed out connecting to that server")
         raise HelperError("Could not mount that share")
 
     try:
@@ -784,6 +846,10 @@ def cmd_update(args: list[str]) -> None:
         store_secret(record, password)
     elif record.get("guest"):
         clear_secret(record["id"])
+    connection = ("host", "share", "username", "domain", "port", "guest")
+    changed = any(current.get(key) != record[key] for key in connection)
+    if pause_reason(record["id"]) == "login" and (password or changed):
+        resume_automount(record["id"])
     current.update(record)
     save_store(store)
     if old_label != record["label"]:
@@ -803,6 +869,7 @@ def cmd_remove(args: list[str]) -> None:
     if is_mounted(record):
         gio_unmount(record)
     clear_secret(record["id"])
+    resume_automount(record["id"])
     store["shares"] = [item for item in store["shares"] if item["id"] != record["id"]]
     save_store(store)
     emit({"ok": True, "id": record["id"]})
@@ -816,6 +883,7 @@ def cmd_mount(args: list[str]) -> None:
     store = load_store()
     record = find_share(store, args[0])
     if is_mounted(record):
+        resume_automount(record["id"])
         emit({"ok": True, "share": status_payload(record), "alreadyMounted": True})
         return
     if not record.get("guest"):
@@ -824,7 +892,12 @@ def cmd_mount(args: list[str]) -> None:
             raise HelperError("No password is saved for this share")
         if payload.get("savePassword"):
             store_secret(record, password)
-    path = gio_mount(record, password)
+    try:
+        path = gio_mount(record, password)
+    except CredentialsRejected:
+        pause_automount(record["id"], "login")
+        raise
+    resume_automount(record["id"])
     emit({"ok": True, "share": status_payload(record), "mountPath": path})
 
 
@@ -833,7 +906,13 @@ def cmd_unmount(args: list[str]) -> None:
         raise HelperError("Missing share id")
     store = load_store()
     record = find_share(store, args[0])
-    gio_unmount(record)
+    # Pause first, so a running automount cannot reconnect it in between.
+    pause_automount(record["id"], "disconnected")
+    try:
+        gio_unmount(record)
+    except HelperError:
+        resume_automount(record["id"])
+        raise
     emit({"ok": True, "share": status_payload(record)})
 
 
@@ -843,7 +922,7 @@ def cmd_automount(_args: list[str]) -> None:
     skipped = []
     errors = []
     for record in store["shares"]:
-        if not record.get("automount"):
+        if not record.get("automount") or pause_reason(record["id"]):
             continue
         if is_mounted(record):
             skipped.append(status_payload(record))
@@ -855,7 +934,10 @@ def cmd_automount(_args: list[str]) -> None:
             gio_mount(record, password)
             mounted.append(status_payload(record))
         except HelperError as exc:
-            errors.append({"id": record["id"], "label": record["label"], "error": str(exc)})
+            paused = isinstance(exc, CredentialsRejected)
+            if paused:
+                pause_automount(record["id"], "login")
+            errors.append({"id": record["id"], "label": record["label"], "error": str(exc), "paused": paused})
     emit({"ok": True, "mounted": mounted, "skipped": skipped, "errors": errors})
 
 
@@ -872,6 +954,16 @@ def cmd_browse(_args: list[str]) -> None:
     emit({"ok": True, "shares": names})
 
 
+def file_manager_command(path: str, uri: str) -> list[str]:
+    if command_which("folio"):
+        command = ["folio", path]
+    elif command_which("nautilus"):
+        command = ["nautilus", "--new-window", uri]
+    else:
+        command = ["xdg-open", path]
+    return ["uwsm-app", "--", *command] if command_which("uwsm-app") else command
+
+
 def cmd_open(args: list[str]) -> None:
     if not args:
         raise HelperError("Missing share id")
@@ -884,9 +976,9 @@ def cmd_open(args: list[str]) -> None:
     if test_mode():
         emit({"ok": True, "path": path, "uri": uri})
         return
-    target = uri or path
     subprocess.Popen(
-        ["uwsm-app", "--", "nautilus", "--new-window", target],
+        file_manager_command(path, uri),
+        stdin=subprocess.DEVNULL,
         start_new_session=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

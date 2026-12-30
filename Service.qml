@@ -52,6 +52,19 @@ Item {
             share.label + " is available in ~/Shares/" + share.label
           ])
         }
+        // Reported once: the helper pauses the share after a refused login.
+        var errors = parsed.errors || []
+        for (var j = 0; j < errors.length; j++) {
+          if (!errors[j].paused)
+            continue
+          Quickshell.execDetached([
+            "omarchy-notification-send",
+            "-g",
+            "󰉍",
+            "SMB drive not connected",
+            errors[j].label + ": check the login, then connect it from the bar"
+          ])
+        }
       }
     }
     stderr: StdioCollector { id: mountError; waitForEnd: true }
