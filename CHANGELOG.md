@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Fix connecting to a saved share hanging on "Connecting…".
+- Match GVFS mounts on exact server, share, user, domain, and port.
+- Send a login once per attempt, time out after 30 seconds, and pause automount
+  after a refused login.
+- Keep a share disconnected after it is disconnected by hand.
+- Open folders in Folio when it is installed.
+
 ## 1.0.2
 
 - Render server-supplied names and helper errors as plain text.

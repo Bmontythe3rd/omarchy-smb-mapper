@@ -86,7 +86,9 @@ Panel {
     var payload = {}
     if (form.id === share.id && form.password)
       payload.password = form.password
-    runHelper("mount", [share.id], Object.keys(payload).length ? payload : null, share.id)
+    // Always send a line: the helper waits for one, and Quickshell leaves
+    // stdin open, so sending nothing would hang the connection.
+    runHelper("mount", [share.id], payload, share.id)
   }
 
   function unmountShare(share) {
@@ -113,14 +115,10 @@ Panel {
   function openShare(share) {
     if (!share)
       return
-    var target = share.uri || share.mountPath || share.path
-    if (!target)
+    if (busy || (!share.mounted && !share.mountPath))
       return
-    if (!share.mounted && !share.mountPath)
-      return
-    // Detach through uwsm so Files outlives the panel process, and prefer the
-    // smb:// URI because GVFS fuse paths often fail Path.exists() / xdg-open.
-    Quickshell.execDetached(["uwsm-app", "--", "nautilus", "--new-window", target])
+    // The helper picks the installed file manager and detaches it.
+    runHelper("open", [share.id], null, share.id)
   }
 
   function browseShares() {

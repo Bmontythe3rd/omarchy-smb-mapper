@@ -52,9 +52,11 @@ omarchy restart shell
 3. Optionally click **Browse** to list folders advertised by the server.
 4. Save. The password is written only to the system keyring.
 5. Click a saved share to connect or disconnect it.
-6. Enable **Connect automatically** if it should mount after login.
+6. Enable **Connect automatically** if it should mount after login. Disconnecting
+   a share, or a refused login, pauses this until you connect it by hand or log
+   in again.
 
-The open-folder action launches Files (Nautilus) on the `smb://` URI. Mounted
+The open-folder action uses Folio, or Nautilus if Folio is not installed. Mounted
 shares are also linked from `~/Shares/<label>`. Press `n` to add a share, `o`
 to open the selected folder, `r` to refresh, and Escape to close the panel.
 

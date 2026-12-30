@@ -22,7 +22,7 @@ run() {
   if [[ -n $stdin ]]; then
     printf '%s\n' "$stdin" | python3 "$helper" "$@"
   else
-    python3 "$helper" "$@"
+    python3 "$helper" "$@" </dev/null
   fi
 }
 
@@ -64,7 +64,12 @@ fi
 grep -q 'already exists' "$fixture_dir/symlink-collision.err" || fail "unrelated symlink error was unclear"
 rm "$OMARCHY_SMB_SHARES_DIR/NAS"
 
-mounted=$(run '' mount "$share_id" | json_ok)
+# The panel sends one line and may leave stdin open.
+mkfifo "$fixture_dir/stdin"
+exec 3<>"$fixture_dir/stdin"
+printf '{}\n' >&3
+mounted=$(timeout 5 python3 "$helper" mount "$share_id" <"$fixture_dir/stdin" | json_ok) || fail "mount hung on open stdin"
+exec 3>&-
 python3 -c 'import json,sys; data=json.loads(sys.argv[1]); assert data["share"]["mounted"] is True' "$mounted" || fail "mount failed"
 
 python3 - <<'PY' || fail "mount status should ignore SMB share-name case"
@@ -85,6 +90,10 @@ link=$OMARCHY_SMB_SHARES_DIR/NAS
 unmounted=$(run '' unmount "$share_id" | json_ok)
 python3 -c 'import json,sys; data=json.loads(sys.argv[1]); assert data["share"]["mounted"] is False' "$unmounted" || fail "unmount failed"
 
+auto=$(run '' automount | json_ok)
+python3 -c 'import json,sys; data=json.loads(sys.argv[1]); assert data["mounted"]==[]' "$auto" || fail "automount undid a manual disconnect"
+
+rm -r "$OMARCHY_SMB_RUNTIME_DIR/paused" # what a new login does
 auto=$(run '' automount | json_ok)
 python3 -c 'import json,sys; data=json.loads(sys.argv[1]); assert len(data["mounted"])==1' "$auto" || fail "automount did not remount the share"
 
